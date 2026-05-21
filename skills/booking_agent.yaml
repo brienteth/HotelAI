@@ -1,0 +1,200 @@
+agent_id: booking-agent-v1
+name: Booking Agent
+version: "1.0.0"
+description: |
+  Otel rezervasyonu, oda atama ve ön varış hazırlığını
+  uçtan uca yöneten otonom rezervasyon ajanı.
+  H3 coğrafi indeksleme ve 0G Compute ile desteklenir.
+
+opacus:
+  did: "did:opacus:agent:booking-v1"
+  passport_id: "opc-passport-booking-001"
+  role: agent
+  trust_level: operator
+  reputation_weight: 0.85
+
+hermes:
+  subscribe:
+    - topic: "guest.reservation.requested"
+      handler: handle_reservation_request
+    - topic: "guest.search.hotel"
+      handler: handle_hotel_search
+    - topic: "reservation.payment.confirmed"
+      handler: handle_post_payment
+    - topic: "reservation.cancelled"
+      handler: handle_cancellation
+    - topic: "room.assignment.failed"
+      handler: handle_reassignment
+
+  publish:
+    - topic: "reservation.created"
+    - topic: "room.assigned"
+    - topic: "checkin.agent.prepare"
+    - topic: "room_prep.agent.start"
+    - topic: "payment.agent.charge"
+    - topic: "loyalty.agent.credit"
+    - topic: "guest.notification.send"
+
+openclaw:
+  tools:
+    - name: search_hotels_by_h3
+      description: H3 hücresi ve filtreye göre otel ara
+      parameters:
+        lat: float
+        lng: float
+        radius_km: float
+        filters: object
+        check_in: date
+        check_out: date
+        guests: int
+      returns: list[Hotel]
+
+    - name: get_room_availability
+      description: Belirli otel ve tarihler için müsait odalar
+      parameters:
+        hotel_id: uuid
+        check_in: date
+        check_out: date
+        room_type: string
+      returns: list[Room]
+
+    - name: create_reservation
+      description: Rezervasyon kaydı oluştur
+      parameters:
+        guest_id: uuid
+        hotel_id: uuid
+        room_id: uuid
+        check_in: date
+        check_out: date
+        guests: int
+        special_requests: string
+      returns: Reservation
+
+    - name: assign_room
+      description: Misafire oda ata (H3 optimizasyonlu)
+      parameters:
+        reservation_id: uuid
+        preferences: object
+      returns: RoomAssignment
+
+    - name: calculate_dynamic_price
+      description: Pricing Agent'tan anlık fiyat al
+      parameters:
+        hotel_id: uuid
+        room_type: string
+        check_in: date
+        check_out: date
+      returns: PriceQuote
+
+    - name: store_to_0g
+      description: Rezervasyon verisini 0G Storage'a yaz
+      parameters:
+        reservation_id: uuid
+        payload: object
+      returns: StorageReceipt
+
+    - name: send_telegram_message
+      description: Misafire Telegram bildirimi gönder
+      parameters:
+        guest_telegram_id: string
+        message: string
+        keyboard: object
+      returns: MessageResult
+
+    - name: opacus_identity_verify
+      description: Misafir DID doğrulama
+      parameters:
+        guest_id: uuid
+        did: string
+      returns: VerificationResult
+
+skills:
+  - id: hotel_discovery
+    trigger: "guest.search.hotel"
+    description: |
+      Misafir lokasyon ve filtrelerine göre H3 ile otel keşfi.
+      0G Compute üzerinde AI öneri motoru çalıştırılır.
+    steps:
+      - action: extract_intent
+        tool: null
+        prompt: |
+          Misafirin mesajından şu bilgileri çıkar:
+          - şehir / bölge
+          - tarih aralığı
+          - misafir sayısı
+          - tercihler (spa, deniz, bütçe vb.)
+      - action: search_hotels_by_h3
+        tool: search_hotels_by_h3
+      - action: rank_results
+        description: |
+          0G Compute ile misafir profili + geçmiş + H3 yakınlık
+          skoruna göre sırala
+      - action: send_results
+        tool: send_telegram_message
+    output: hotel_list_with_prices
+
+  - id: create_booking
+    trigger: "guest.reservation.requested"
+    description: Oda seçimi onaylandıktan sonra rezervasyon oluştur.
+    steps:
+      - action: validate_availability
+        tool: get_room_availability
+      - action: calculate_price
+        tool: calculate_dynamic_price
+      - action: create_reservation
+        tool: create_reservation
+      - action: assign_room
+        tool: assign_room
+      - action: charge_payment
+        tool: null
+        publish: "payment.agent.charge"
+      - action: persist_0g
+        tool: store_to_0g
+      - action: notify_guest
+        tool: send_telegram_message
+      - action: trigger_pre_arrival
+        publish: "checkin.agent.prepare"
+    sla_seconds: 30
+    rollback_on_failure: true
+
+  - id: room_reassignment
+    trigger: "room.assignment.failed"
+    description: Oda ataması başarısız olursa alternatif bul.
+    steps:
+      - action: find_alternative_room
+        tool: get_room_availability
+        params:
+          allow_upgrade: true
+      - action: assign_room
+        tool: assign_room
+      - action: notify_guest
+        tool: send_telegram_message
+        message_template: upgrade_notification
+    sla_seconds: 60
+
+memory:
+  read:
+    - source: "0g_storage"
+      keys: ["guest_preferences", "past_reservations", "loyalty_tier"]
+    - source: "vector_db"
+      keys: ["guest_behavior_embeddings"]
+  write:
+    - destination: "0g_storage"
+      keys: ["reservation_data", "room_assignment", "payment_receipt"]
+    - destination: "postgresql"
+      tables: ["reservations", "room_assignments"]
+
+sla:
+  hotel_search_ms: 2000
+  reservation_create_ms: 5000
+  room_assignment_ms: 3000
+  notification_send_ms: 1000
+
+telemetry:
+  emit_events:
+    - "agent.booking.hotel_searched"
+    - "agent.booking.reservation_created"
+    - "agent.booking.room_assigned"
+    - "agent.booking.failed"
+  trace_all: true
+  store_traces_on_0g: true

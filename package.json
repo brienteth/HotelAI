@@ -1,0 +1,51 @@
+{
+  "name": "otelai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OtelAI autonomous hospitality OS built on Opacus and 0G infrastructure.",
+  "type": "commonjs",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test:telegram": "node scripts/testTelegram.js",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "test:coverage": "jest --coverage",
+    "test:agents": "jest src/__tests__/agents",
+    "test:integration": "jest src/__tests__/integration",
+    "test:e2e": "jest src/__tests__/e2e --timeout=30000",
+    "lint": "eslint . --ext .ts"
+  },
+  "dependencies": {
+    "@opacus/agent-kernel": "file:../newopacus/agent-kernel",
+    "opacus-sdk": "file:../newopacus/opacus-sdk",
+    "axios": "^1.5.0",
+    "body-parser": "^1.20.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.0",
+    "express": "^4.18.2",
+    "h3-js": "^4.3.0",
+    "uuid": "^9.0.0",
+    "tesseract.js": "^4.1.1",
+    "node-telegram-bot-api": "^0.63.0",
+    "i18next": "^23.7.0",
+    "i18next-fs-backend": "^2.3.1",
+    "node-cache": "^5.1.2"
+  },
+  "devDependencies": {
+    "@types/body-parser": "^1.19.2",
+    "@types/cors": "^2.8.13",
+    "@types/express": "^4.17.17",
+    "@types/node": "^20.13.0",
+    "@types/uuid": "^9.0.2",
+    "@types/jest": "^29.5.0",
+    "eslint": "^8.57.0",
+    "tsx": "^4.21.0",
+    "ts-node": "^10.9.1",
+    "typescript": "^5.5.1",
+    "jest": "^29.5.0",
+    "ts-jest": "^29.1.0",
+    "axios-mock-adapter": "^1.21.0"
+  }
+}

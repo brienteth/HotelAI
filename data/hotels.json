@@ -1,0 +1,29 @@
+[
+  {
+    "id": "hotel-001",
+    "name": "Sapphire Beach Resort",
+    "address": "Deniz Caddesi 12, Antalya",
+    "amenities": ["spa","pool","beach","gym","restaurant"],
+    "timezone": "Europe/Istanbul",
+    "currency": "TRY",
+    "rooms": 120
+  },
+  {
+    "id": "hotel-002",
+    "name": "Emerald City Hotel",
+    "address": "Merkez Mah. 5, Istanbul",
+    "amenities": ["restaurant","conference","spa"],
+    "timezone": "Europe/Istanbul",
+    "currency": "TRY",
+    "rooms": 80
+  },
+  {
+    "id": "hotel-003",
+    "name": "Azure Mountain Lodge",
+    "address": "Yamaç Köyü 1, Kaş",
+    "amenities": ["hiking","spa","breakfast"],
+    "timezone": "Europe/Istanbul",
+    "currency": "TRY",
+    "rooms": 45
+  }
+]

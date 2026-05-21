@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code {
+  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
+    monospace;
+}
+
+.card {
+  @apply bg-white rounded-lg shadow-md p-6 border border-gray-200;
+}
+
+.btn {
+  @apply px-4 py-2 rounded-lg font-medium transition-colors duration-200;
+}
+
+.btn-primary {
+  @apply btn bg-primary text-white hover:bg-blue-700;
+}
+
+.btn-secondary {
+  @apply btn bg-secondary text-white hover:bg-purple-700;
+}
+
+.btn-danger {
+  @apply btn bg-danger text-white hover:bg-red-700;
+}
+
+.metric-box {
+  @apply card flex flex-col gap-2;
+}
+
+.metric-label {
+  @apply text-sm font-medium text-gray-600;
+}
+
+.metric-value {
+  @apply text-2xl font-bold text-dark;
+}
+
+.metric-trend {
+  @apply text-xs font-medium;
+}
+
+.metric-trend.up {
+  @apply text-success;
+}
+
+.metric-trend.down {
+  @apply text-danger;
+}

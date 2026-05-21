@@ -1,0 +1,118 @@
+agent_id: pricing-agent-v1
+name: Pricing Agent
+version: "1.0.0"
+description: |
+  H3 talep ısı haritası, yerel etkinlikler, doluluk tahminleri
+  ve rekabetçi fiyat sinyallerini birleştirerek dinamik fiyatlama
+  yapan otonom gelir optimizasyon ajanı.
+
+opacus:
+  did: "did:opacus:agent:pricing-v1"
+  passport_id: "opc-passport-pricing-001"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "booking.price.requested"
+      handler: handle_price_request
+    - topic: "occupancy.updated"
+      handler: handle_occupancy_change
+    - topic: "h3.demand.spike"
+      handler: handle_demand_spike
+    - topic: "cron.daily_reprice"
+      handler: handle_daily_reprice
+  publish:
+    - topic: "price.updated"
+    - topic: "manager.alert.revenue_opportunity"
+
+openclaw:
+  tools:
+    - name: get_h3_demand_signals
+      description: Belirli H3 hücresi çevresindeki talep sinyalleri
+      parameters:
+        h3_cell: string
+        radius_k: int
+        date_range: object
+      returns:
+        event_density: float
+        tourism_index: float
+        competitor_avg_price: float
+        historical_occupancy: float
+
+    - name: calculate_dynamic_price
+      description: |
+        Tüm sinyalleri birleştirip optimal fiyat üret.
+        0G Compute LLM + ML regression modeli kullanır.
+      parameters:
+        base_price: float
+        room_type: string
+        check_in: date
+        check_out: date
+        demand_signals: object
+        current_occupancy_pct: float
+        loyalty_tier: string
+      returns:
+        recommended_price: float
+        price_floor: float
+        price_ceiling: float
+        reasoning: string
+        confidence: float
+
+    - name: update_room_prices
+      description: Toplu fiyat güncellemesi
+      parameters:
+        hotel_id: uuid
+        updates: list[{room_type, price, valid_from, valid_until}]
+      returns: UpdateResult
+
+    - name: generate_discount_offer
+      description: Loyalty tier'a göre kişisel indirim üret
+      parameters:
+        guest_id: uuid
+        room_id: uuid
+        base_price: float
+      returns: DiscountOffer
+
+skills:
+  - id: realtime_pricing
+    trigger: "booking.price.requested"
+    steps:
+      - action: get_demand_signals
+        tool: get_h3_demand_signals
+      - action: get_current_occupancy
+        query: "SELECT occupancy_pct FROM hotels WHERE id=$hotel_id"
+      - action: calculate_price
+        tool: calculate_dynamic_price
+      - action: apply_loyalty_discount
+        tool: generate_discount_offer
+        condition: "loyalty_tier in ['gold','platinum']"
+    sla_seconds: 2
+
+  - id: daily_repricing
+    trigger: "cron.daily_reprice"
+    description: Her gece 02:00'de tüm odaları yeniden fiyatlandır
+    steps:
+      - action: get_all_rooms
+      - action: calculate_price_for_each
+        tool: calculate_dynamic_price
+      - action: batch_update
+        tool: update_room_prices
+
+pricing_rules:
+  occupancy_above_80_pct:
+    adjustment: "+15%"
+  event_nearby_h3:
+    adjustment: "+10% to +25%"
+  low_season:
+    adjustment: "-10%"
+  last_minute_48h:
+    adjustment: "+5% OR flash_sale -20%"
+  loyalty_platinum:
+    adjustment: "-10%"
+
+telemetry:
+  emit_events:
+    - "agent.pricing.price_calculated"
+    - "agent.pricing.bulk_updated"
+    - "agent.pricing.demand_spike_detected"

@@ -1,0 +1,541 @@
+## ============================================================
+## LOYALTY AGENT
+## ============================================================
+agent_id: loyalty-agent-v1
+name: Loyalty Agent
+version: "1.0.0"
+description: |
+  Puan bazlı değil davranış bazlı yapay zeka destekli sadakat sistemi.
+  Misafir davranışlarını öğrenir, tercihlerini tahmin eder,
+  kişiselleştirilmiş ödüller ve teklifler üretir.
+
+opacus:
+  did: "did:opacus:agent:loyalty-v1"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "loyalty.agent.checkin_event"
+      handler: credit_checkin_points
+    - topic: "payment.completed"
+      handler: credit_spend_points
+    - topic: "reservation.created"
+      handler: credit_booking_points
+    - topic: "task.completed.guest_rated"
+      handler: process_review_points
+    - topic: "cron.weekly_analysis"
+      handler: run_behavior_analysis
+  publish:
+    - topic: "loyalty.offer.generated"
+    - topic: "guest.notification.send"
+    - topic: "upsell.agent.trigger"
+
+openclaw:
+  tools:
+    - name: credit_points
+      description: Misafir hesabına puan ekle
+      parameters:
+        guest_id: uuid
+        points: int
+        reason: string
+        ref_id: uuid
+      returns: LoyaltyTransaction
+
+    - name: analyze_guest_behavior
+      description: |
+        0G Compute + Vector DB ile misafir davranış analizi.
+        Tercih modeli güncelle.
+      parameters:
+        guest_id: uuid
+        interaction_history: list
+      returns:
+        behavior_tags: list       # spa_lover | foodie | early_bird | ...
+        predicted_preferences: object
+        churn_risk: float
+
+    - name: generate_personalized_offer
+      description: Davranış profiline göre teklif üret
+      parameters:
+        guest_id: uuid
+        behavior_tags: list
+        current_stay: object
+      returns: list[LoyaltyOffer]
+
+    - name: check_tier_upgrade
+      description: Puan eşiğine göre tier yükseltme kontrolü
+      parameters:
+        guest_id: uuid
+        current_points: int
+      returns:
+        new_tier: string
+        upgraded: bool
+
+skills:
+  - id: realtime_point_crediting
+    trigger: ["loyalty.agent.checkin_event", "payment.completed"]
+    steps:
+      - action: credit_points
+        tool: credit_points
+        points_formula:
+          checkin: 100
+          spend: "amount * 10"
+          review_5star: 200
+          booking_advance_30d: 150
+      - action: check_tier_upgrade
+        tool: check_tier_upgrade
+      - action: send_notification
+        template: "points_credited"
+
+  - id: weekly_behavior_analysis
+    trigger: "cron.weekly_analysis"
+    steps:
+      - action: analyze_behavior
+        tool: analyze_guest_behavior
+      - action: generate_offers
+        tool: generate_personalized_offer
+      - action: send_offers
+        publish: "loyalty.offer.generated"
+
+tier_thresholds:
+  silver: 1000
+  gold: 5000
+  platinum: 15000
+
+tier_benefits:
+  silver:  ["late_checkout_1h", "room_upgrade_request"]
+  gold:    ["complimentary_breakfast", "airport_transfer", "room_upgrade_auto"]
+  platinum: ["butler_service", "suite_upgrade", "free_spa_session", "dedicated_concierge"]
+
+---
+
+## ============================================================
+## TRANSFER AGENT
+## ============================================================
+agent_id: transfer-agent-v1
+name: Transfer Agent
+version: "1.0.0"
+description: |
+  Havalimanı ve şehir içi transferleri H3 yönlendirme ile
+  optimize eden, sürücü atayan ve ETA takip eden ajan.
+
+opacus:
+  did: "did:opacus:agent:transfer-v1"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "transfer.requested"
+      handler: handle_transfer_request
+    - topic: "transfer.driver.arrived"
+      handler: notify_guest_driver_arrived
+    - topic: "flight.delay.detected"
+      handler: handle_flight_delay
+  publish:
+    - topic: "transfer.driver.assigned"
+    - topic: "guest.notification.send"
+    - topic: "payment.agent.charge"
+
+openclaw:
+  tools:
+    - name: get_route_h3
+      description: H3 tabanlı rota hesaplama ve ETA
+      parameters:
+        origin_lat: float
+        origin_lng: float
+        destination_lat: float
+        destination_lng: float
+      returns:
+        h3_path: list[string]
+        estimated_minutes: int
+        distance_km: float
+
+    - name: find_available_driver
+      description: Müsait şoför bul (partner API veya iç filo)
+      parameters:
+        pickup_h3_cell: string
+        vehicle_type: string
+        pickup_time: datetime
+      returns: Driver
+
+    - name: create_transfer_booking
+      description: Transfer rezervasyonu oluştur
+      parameters:
+        reservation_id: uuid
+        driver_id: uuid
+        route: object
+        price: float
+      returns: TransferBooking
+
+    - name: track_flight
+      description: Uçuş durumu izle (gecikme algılama)
+      parameters:
+        flight_number: string
+        date: date
+      returns: FlightStatus
+
+skills:
+  - id: transfer_booking_flow
+    trigger: "transfer.requested"
+    steps:
+      - action: calculate_route
+        tool: get_route_h3
+      - action: get_price
+        formula: "base_rate + (distance_km * rate_per_km)"
+      - action: find_driver
+        tool: find_available_driver
+      - action: create_booking
+        tool: create_transfer_booking
+      - action: charge_guest
+        publish: "payment.agent.charge"
+      - action: notify_guest
+        template: "transfer_confirmed"
+        include: ["driver_name", "plate", "eta", "tracking_link"]
+
+---
+
+## ============================================================
+## IOT AGENT
+## ============================================================
+agent_id: iot-agent-v1
+name: IoT Agent
+version: "1.0.0"
+description: |
+  Otel IoT ekosistemini yöneten katman. Misafir tercihlerini
+  ve komutlarını IoT cihaz API'larına çeviren, telemetri
+  akışını toplayan ve anomali tespiti için ileten ajan.
+
+opacus:
+  did: "did:opacus:agent:iot-v1"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "iot.ac.set"
+      handler: handle_ac_command
+    - topic: "iot.lights.set"
+      handler: handle_light_command
+    - topic: "iot.curtains.set"
+      handler: handle_curtain_command
+    - topic: "iot.lock.activate"
+      handler: handle_lock_command
+    - topic: "guest.message.room_control"
+      handler: handle_voice_room_control
+  publish:
+    - topic: "iot.telemetry.stream"
+    - topic: "iot.device.state_changed"
+    - topic: "maintenance.agent.anomaly"
+
+openclaw:
+  tools:
+    - name: send_iot_command
+      description: |
+        IoT cihaza komut gönder.
+        TTLock / Salto / Assa Abloy / Generic MQTT adapter.
+      parameters:
+        device_id: uuid
+        vendor: string
+        command: string
+        payload: object
+      returns: CommandResult
+
+    - name: read_device_state
+      description: Cihazın güncel durumunu oku
+      parameters:
+        device_id: uuid
+      returns: DeviceState
+
+    - name: batch_room_commands
+      description: Bir oda için birden fazla cihaza toplu komut
+      parameters:
+        room_id: uuid
+        commands: list[{device_type, command, payload}]
+      returns: list[CommandResult]
+
+    - name: publish_telemetry
+      description: Telemetri verisini event bus'a ve 0G'ye yaz
+      parameters:
+        device_id: uuid
+        readings: object
+        timestamp: datetime
+      returns: TelemetryReceipt
+
+supported_vendors:
+  locks:
+    - vendor: ttlock
+      protocol: HTTPS REST
+      auth: api_key
+      stub: true
+    - vendor: salto
+      protocol: OSDP + REST
+      auth: oauth2
+      stub: true
+    - vendor: assa_abloy
+      protocol: REST
+      auth: jwt
+      stub: true
+  hvac:
+    - vendor: generic_modbus
+      protocol: MODBUS TCP
+      stub: true
+    - vendor: daikin
+      protocol: REST
+      stub: true
+  lighting:
+    - vendor: philips_hue
+      protocol: REST
+      stub: false               # gerçek entegrasyon mevcut
+    - vendor: generic_zigbee
+      protocol: MQTT
+      stub: true
+
+telemetry:
+  emit_events:
+    - "agent.iot.command_sent"
+    - "agent.iot.device_state_read"
+    - "agent.iot.anomaly_forwarded"
+
+---
+
+## ============================================================
+## PAYMENT AGENT
+## ============================================================
+agent_id: payment-agent-v1
+name: Payment Agent
+version: "1.0.0"
+description: |
+  Stripe, kripto ve stablecoin ödemelerini yöneten,
+  fatura oluşturan, iade ve itiraz işlemlerini işleyen ajan.
+
+opacus:
+  did: "did:opacus:agent:payment-v1"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "payment.agent.charge"
+      handler: handle_charge
+    - topic: "checkout.final_invoice"
+      handler: handle_final_charge
+    - topic: "guest.refund.requested"
+      handler: handle_refund
+    - topic: "payment.dispute.opened"
+      handler: handle_dispute
+  publish:
+    - topic: "payment.completed"
+    - topic: "payment.failed"
+    - topic: "invoice.generated"
+    - topic: "loyalty.agent.credit_event"
+    - topic: "manager.alert.payment_issue"
+
+openclaw:
+  tools:
+    - name: charge_stripe
+      description: Stripe ile ödeme al
+      parameters:
+        amount: float
+        currency: string
+        customer_id: string
+        metadata: object
+      returns: StripeCharge
+
+    - name: charge_crypto
+      description: USDC/stablecoin ödeme al (OpacusPay)
+      parameters:
+        amount_usd: float
+        guest_wallet: string
+        reservation_id: uuid
+      returns: CryptoPayment
+
+    - name: generate_invoice
+      description: PDF fatura oluştur ve 0G'ye kaydet
+      parameters:
+        reservation_id: uuid
+        line_items: list
+        total: float
+      returns: Invoice
+
+    - name: process_refund
+      description: İade işle
+      parameters:
+        payment_id: uuid
+        amount: float
+        reason: string
+      returns: RefundResult
+
+skills:
+  - id: payment_processing
+    trigger: "payment.agent.charge"
+    steps:
+      - action: select_payment_method
+        description: Misafir tercihi veya varsayılan
+      - action: charge
+        tool: charge_stripe
+        fallback: charge_crypto
+      - action: generate_invoice
+        tool: generate_invoice
+      - action: store_receipt_0g
+        description: 0G Storage'a makbuz yaz
+      - action: credit_loyalty
+        publish: "loyalty.agent.credit_event"
+    sla_seconds: 15
+
+  - id: final_checkout_invoice
+    trigger: "checkout.final_invoice"
+    steps:
+      - action: compile_all_charges
+        query: "SELECT * FROM invoices WHERE reservation_id=$1"
+      - action: generate_final_invoice
+        tool: generate_invoice
+      - action: charge_outstanding
+        tool: charge_stripe
+      - action: send_to_guest
+        template: "final_invoice_pdf"
+
+---
+
+## ============================================================
+## IDENTITY AGENT (ZK Passport)
+## ============================================================
+agent_id: identity-agent-v1
+name: Identity & ZK Passport Agent
+version: "1.0.0"
+description: |
+  Misafir kimliğini ZK (Zero-Knowledge) tabanlı doğrulayan,
+  Opacus DID yöneten ve KVKK/GDPR uyumunu sağlayan güvenlik ajanı.
+  Ham pasaport verisi hiçbir zaman sunucuya yazılmaz.
+
+opacus:
+  did: "did:opacus:agent:identity-v1"
+  role: agent
+  trust_level: root
+
+hermes:
+  subscribe:
+    - topic: "identity.verification.requested"
+      handler: handle_verification_request
+    - topic: "guest.registered"
+      handler: create_opacus_did
+    - topic: "identity.revocation.requested"
+      handler: handle_revocation
+  publish:
+    - topic: "identity.verified"
+    - topic: "identity.failed"
+    - topic: "opacus.did.created"
+    - topic: "gdpr.data.deleted"
+
+openclaw:
+  tools:
+    - name: create_opacus_did
+      description: Yeni misafir veya personel için Opacus DID oluştur
+      parameters:
+        entity_type: string       # guest | staff | hotel | device
+        name: string
+        metadata: object
+      returns:
+        did: string
+        passport_id: string
+        created_at: datetime
+
+    - name: generate_zk_proof
+      description: |
+        OCR payload'dan ZK Proof üret.
+        Lokal çalışır — ham veri sunucuya gitmez.
+        Stub: SHA-3 hash commit. Production: Groth16/PLONK.
+      parameters:
+        ocr_fields: object        # {name, dob, nationality, doc_number}
+        proof_type: string        # identity | over_18 | nationality
+      returns:
+        proof_hash: string
+        is_valid: bool
+        is_over_18: bool
+        country_code: string
+        proof_metadata: object
+
+    - name: store_proof_to_0g
+      description: Sadece ZK kanıtı 0G Storage'a yaz
+      parameters:
+        guest_id: uuid
+        proof_hash: string
+        proof_type: string
+        verified_at: datetime
+      returns: StorageReceipt
+
+    - name: verify_opacus_passport
+      description: Opacus passport ID ile mevcut kimliği doğrula
+      parameters:
+        passport_id: string
+        required_level: string    # basic | identity | over_18
+      returns: VerificationResult
+
+    - name: delete_pii
+      description: KVKK/GDPR talebiyle kişisel veri sil
+      parameters:
+        guest_id: uuid
+        scope: string             # all | biometric | identity
+      returns: DeletionReport
+
+skills:
+  - id: zk_identity_verification
+    description: |
+      Pasaport OCR → ZK Proof → Opacus kayıt.
+      Ham veri hiçbir adımda sunucuya gitmiyor.
+    steps:
+      - action: receive_ocr_from_mini_app
+        description: Mini App'te lokal işlenmiş OCR alanları alınır
+      - action: generate_zk_proof
+        tool: generate_zk_proof
+      - action: store_proof_0g
+        tool: store_proof_to_0g
+      - action: update_opacus_passport
+        tool: verify_opacus_passport
+      - action: write_db_hash_only
+        description: |
+          profiles.zk_identity_hash alanına SADECE hash yaz.
+          Ad, pasaport numarası, doğum tarihi DB'ye yazılmaz.
+      - action: publish_verified
+        publish: "identity.verified"
+    sla_seconds: 10
+
+  - id: new_guest_onboarding
+    trigger: "guest.registered"
+    steps:
+      - action: create_did
+        tool: create_opacus_did
+        params: {entity_type: "guest"}
+      - action: store_did
+        destination: "postgresql:profiles.did"
+      - action: publish_did_created
+        publish: "opacus.did.created"
+
+  - id: gdpr_data_deletion
+    trigger: "identity.revocation.requested"
+    steps:
+      - action: delete_pii
+        tool: delete_pii
+      - action: delete_0g_proofs
+        description: 0G Storage'daki proof kayıtlarını sil
+      - action: nullify_db_records
+        description: profiles, zk_identity_proofs tablolarını anonimleştir
+      - action: confirm_deletion
+        publish: "gdpr.data.deleted"
+
+security:
+  raw_passport_never_stored: true
+  ocr_processing: client_side_only
+  proof_algorithm: SHA3-256          # stub → prod: Groth16
+  encryption_at_rest: AES-256-GCM
+  audit_every_access: true
+  data_retention_days: 365
+  gdpr_deletion_sla_hours: 72
+
+telemetry:
+  emit_events:
+    - "agent.identity.did_created"
+    - "agent.identity.zk_verified"
+    - "agent.identity.verification_failed"
+    - "agent.identity.pii_deleted"
+  sensitive_fields_masked: true

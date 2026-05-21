@@ -1,0 +1,226 @@
+agent_id: travel-planner-agent-v1
+name: Travel Planner Agent
+version: "1.0.0"
+description: |
+  Misafir tercihlerini, H3 yakın aktiviteleri, hava durumunu
+  ve bütçeyi birleştirerek kişiselleştirilmiş günlük
+  seyahat planları üretir. 0G Compute LLM destekli.
+
+opacus:
+  did: "did:opacus:agent:travel-planner-v1"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "guest.plan_request"
+      handler: handle_plan_request
+    - topic: "telegram.command.plan"
+      handler: handle_plan_command
+  publish:
+    - topic: "guest.notification.send"
+    - topic: "booking.activity.requested"
+    - topic: "transfer.requested"
+
+openclaw:
+  tools:
+    - name: get_local_activities
+      description: H3 gridDisk ile yakın aktivite ve mekanları getir
+      parameters:
+        h3_cell: string
+        radius_k: int
+        date: date
+        categories: list
+        budget_range: object
+      returns: list[Activity]
+
+    - name: get_weather_forecast
+      description: Konum ve tarih için hava tahmini
+      parameters:
+        lat: float
+        lng: float
+        date: date
+      returns: WeatherForecast
+
+    - name: generate_day_plan
+      description: |
+        0G Compute LLM ile misafir profiline göre
+        sabah-öğle-akşam planı oluştur
+      parameters:
+        guest_preferences: object
+        available_activities: list
+        weather: object
+        budget: float
+        duration_hours: int
+        occasion: string          # romantic | family | solo | adventure
+      returns:
+        plan: list[TimeSlot]
+        total_cost: float
+        booking_links: list
+        narrative: string
+
+    - name: make_reservations
+      description: Plandaki aktiviteler için rezervasyon yap
+      parameters:
+        activity_ids: list
+        guest_id: uuid
+        date: date
+      returns: list[Booking]
+
+skills:
+  - id: day_plan_generation
+    trigger: "guest.plan_request"
+    steps:
+      - action: load_guest_profile
+        source: "0g_storage"
+      - action: get_weather
+        tool: get_weather_forecast
+      - action: get_activities
+        tool: get_local_activities
+      - action: generate_plan
+        tool: generate_day_plan
+      - action: send_plan_to_guest
+        format: |
+          🌅 Sabah: {{plan[0]}}
+          🍽 Öğlen: {{plan[1]}}
+          🌆 Akşam: {{plan[2]}}
+          💰 Toplam: {{total_cost}} TL
+          [Hepsini Rezerve Et]
+      - action: batch_reserve
+        tool: make_reservations
+        condition: "guest_approved"
+    sla_seconds: 10
+
+memory:
+  read:
+    - source: "0g_storage"
+      keys: ["guest_preferences", "past_activities", "dietary_restrictions"]
+    - source: "vector_db"
+      query: "activities guest liked before"
+
+---
+
+agent_id: crm-agent-v1
+name: CRM Agent
+version: "1.0.0"
+description: |
+  Misafir ilişkilerini yöneten, şikayetleri çözen,
+  eskalasyonları işleyen ve uzun vadeli misafir
+  değerini (CLV) artıran ajan.
+
+opacus:
+  did: "did:opacus:agent:crm-v1"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "crm.feedback.received"
+      handler: handle_feedback
+    - topic: "manager.escalation"
+      handler: handle_escalation
+    - topic: "guest.complaint"
+      handler: handle_complaint
+    - topic: "checkout.nps.submitted"
+      handler: handle_nps
+  publish:
+    - topic: "manager.alert.complaint"
+    - topic: "loyalty.compensation.grant"
+    - topic: "guest.notification.send"
+    - topic: "crm.ticket.resolved"
+
+openclaw:
+  tools:
+    - name: classify_complaint
+      description: Şikayeti kategori ve ciddiyete göre sınıflandır
+      parameters:
+        text: string
+        guest_tier: string
+      returns:
+        category: string
+        severity: string
+        suggested_action: string
+        auto_resolvable: bool
+
+    - name: generate_compensation
+      description: |
+        Şikayet tipine göre uygun tazminat öner
+        (puan, indirim, ücretsiz gece, oda yükseltme)
+      parameters:
+        complaint_category: string
+        severity: string
+        guest_tier: string
+        stay_value: float
+      returns: CompensationOffer
+
+    - name: create_crm_ticket
+      description: CRM bileti oluştur ve takip et
+      parameters:
+        guest_id: uuid
+        type: string
+        description: string
+        severity: string
+        assigned_to: string
+      returns: CRMTicket
+
+    - name: update_guest_profile_crm
+      description: CRM notlarını misafir profiline ekle
+      parameters:
+        guest_id: uuid
+        notes: string
+        sentiment: string
+        action_taken: string
+      returns: UpdateResult
+
+    - name: analyze_sentiment
+      description: Misafir mesajında duygu analizi yap
+      parameters:
+        text: string
+        language: string
+      returns:
+        sentiment: string         # positive | neutral | negative | very_negative
+        score: float
+        key_phrases: list
+
+skills:
+  - id: complaint_resolution
+    trigger: "guest.complaint"
+    steps:
+      - action: analyze_sentiment
+        tool: analyze_sentiment
+      - action: classify_complaint
+        tool: classify_complaint
+      - action: auto_resolve
+        condition: "auto_resolvable AND severity != 'critical'"
+        sub_steps:
+          - action: generate_compensation
+            tool: generate_compensation
+          - action: apply_compensation
+            publish: "loyalty.compensation.grant"
+          - action: apologize_and_inform
+            tool: send_guest_message
+      - action: escalate
+        condition: "severity == 'critical' OR auto_resolvable == false"
+        publish: "manager.alert.complaint"
+      - action: create_ticket
+        tool: create_crm_ticket
+      - action: update_profile
+        tool: update_guest_profile_crm
+    sla_seconds: 120
+
+  - id: nps_analysis
+    trigger: "checkout.nps.submitted"
+    steps:
+      - action: analyze_sentiment
+        tool: analyze_sentiment
+      - action: categorize_response
+      - action: store_feedback_0g
+      - action: update_hotel_kpis
+      - action: alert_if_low
+        condition: "nps_score < 7"
+        publish: "manager.alert.complaint"
+
+sentiment_escalation_rules:
+  very_negative: immediate_manager_alert
+  repeated_negative: loyalty_compensation + manager_alert
+  positive: thank_you + loyalty_bonus_points

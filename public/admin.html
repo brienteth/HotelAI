@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>OtelAI Admin</title>
+  <style>body{font-family:Arial,Helvetica,sans-serif;padding:1rem}</style>
+</head>
+<body>
+  <h1>OtelAI — Admin</h1>
+  <p>Bu sayfa otel onboarding için placeholder'dır. API: <code>/api/admin/hotels</code></p>
+  <form id="frm">
+    <label>Hotel ID: <input id="hotelId" /></label><br/><br/>
+    <label>Staff Bot Token: <input id="token" /></label><br/><br/>
+    <button type="submit">Register</button>
+  </form>
+  <pre id="out"></pre>
+  <script>
+    document.getElementById('frm').addEventListener('submit', async (e)=>{
+      e.preventDefault();
+      const hotelId=document.getElementById('hotelId').value;
+      const token=document.getElementById('token').value;
+      const resp=await fetch('/api/admin/hotels',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hotelId,staffBotToken:token})});
+      const j=await resp.json(); document.getElementById('out').textContent=JSON.stringify(j,null,2);
+    });
+  </script>
+</body>
+</html>

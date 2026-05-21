@@ -1,0 +1,201 @@
+agent_id: room-prep-agent-v1
+name: Room Preparation Agent
+version: "1.0.0"
+description: |
+  Misafir varışından önce odayı otomatik olarak hazırlar.
+  Misafir profilini 0G'den okur, IoT cihazları ayarlar,
+  Housekeeping'i yönlendirir, upsell teklifleri üretir.
+
+opacus:
+  did: "did:opacus:agent:room-prep-v1"
+  passport_id: "opc-passport-room-prep-001"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "room_prep.agent.start"
+      handler: handle_room_prep_start
+    - topic: "housekeeping.room.cleaned"
+      handler: handle_room_cleaned
+    - topic: "iot.device.state_changed"
+      handler: handle_iot_state_change
+
+  publish:
+    - topic: "iot.ac.set"
+    - topic: "iot.lights.set"
+    - topic: "iot.curtains.set"
+    - topic: "iot.tv.set"
+    - topic: "housekeeping.room.prepare_request"
+    - topic: "minibar.restock.request"
+    - topic: "upsell.agent.trigger"
+    - topic: "room.ready.notify_guest"
+
+openclaw:
+  tools:
+    - name: get_guest_profile
+      description: 0G Storage'dan tam misafir profili ve tercihler
+      parameters:
+        guest_id: uuid
+      returns:
+        preferred_temp: float
+        preferred_lighting: string
+        dietary_restrictions: list
+        past_minibar_usage: object
+        pillow_preference: string
+        language: string
+        special_occasions: list
+        vip_level: string
+
+    - name: set_room_temperature
+      description: IoT klima ayarla
+      parameters:
+        room_id: uuid
+        temperature: float
+        mode: string              # cool | heat | fan | auto
+      returns: IoTCommandResult
+
+    - name: set_room_lighting
+      description: IoT ışık ayarla
+      parameters:
+        room_id: uuid
+        brightness: int           # 0-100
+        color_temp: int           # 2700K-6500K warm-cool
+        scene: string             # welcome | relax | sleep | work
+      returns: IoTCommandResult
+
+    - name: set_curtains
+      description: Perde kontrol
+      parameters:
+        room_id: uuid
+        position: string          # open | half | closed
+      returns: IoTCommandResult
+
+    - name: request_minibar_restock
+      description: Minibar tercihlerine göre yenileme talebi
+      parameters:
+        room_id: uuid
+        guest_preferences: object
+        exclude_items: list
+      returns: RestockTask
+
+    - name: create_housekeeping_task
+      description: Oda hazırlık görevi oluştur
+      parameters:
+        room_id: uuid
+        priority: string
+        special_instructions: list
+        target_ready_time: datetime
+      returns: Task
+
+    - name: generate_upsell_offers
+      description: |
+        0G Compute üzerinde misafir profiline göre
+        kişiselleştirilmiş upsell teklifleri üret
+      parameters:
+        guest_id: uuid
+        reservation_id: uuid
+        hotel_amenities: list
+      returns: list[UpsellOffer]
+
+    - name: send_room_ready_notification
+      description: Oda hazır olduğunda misafire bildir
+      parameters:
+        telegram_id: string
+        room_number: string
+        floor: int
+        offers: list
+        welcome_message: string
+      returns: MessageResult
+
+skills:
+  - id: pre_arrival_room_setup
+    trigger: "room_prep.agent.start"
+    description: |
+      Varıştan 2 saat önce çalışır. Misafir profilini okuyup
+      IoT cihazları ayarlar, housekeeping tetikler.
+    steps:
+      - action: load_guest_profile
+        tool: get_guest_profile
+      - action: analyze_preferences
+        description: |
+          Profil yoksa varsayılan lüks değerleri kullan:
+          temp=22°C, lighting=warm-welcome, curtains=half
+      - action: set_temperature
+        tool: set_room_temperature
+        params:
+          temperature: "{{profile.preferred_temp || 22}}"
+          mode: "auto"
+      - action: set_lighting
+        tool: set_room_lighting
+        params:
+          scene: "welcome"
+          brightness: 70
+          color_temp: 3000
+      - action: set_curtains
+        tool: set_curtains
+        params:
+          position: "half"
+      - action: restock_minibar
+        tool: request_minibar_restock
+      - action: create_housekeeping
+        tool: create_housekeeping_task
+        params:
+          priority: "HIGH"
+          special_instructions:
+            - "{{profile.pillow_preference}} yastık koy"
+            - "{{anniversary_detected ? 'Çiçek ve mum hazırla' : ''}}"
+      - action: generate_offers
+        tool: generate_upsell_offers
+    sla_seconds: 120
+
+  - id: special_occasion_setup
+    description: Doğum günü / yıldönümü tespit edince özel hazırlık
+    trigger_condition: "special_occasions contains today"
+    steps:
+      - action: set_lighting
+        tool: set_room_lighting
+        params:
+          scene: "romantic"
+          brightness: 40
+          color_temp: 2700
+      - action: request_special_items
+        description: Çiçek, şampanya, özel not siparişi
+        publish: "service.order.special_occasion"
+      - action: generate_personalized_welcome
+        description: 0G Compute ile kişiselleştirilmiş karşılama mesajı yaz
+
+  - id: room_ready_notification
+    trigger: "housekeeping.room.cleaned"
+    description: Oda hazırlanınca misafire haber ver
+    steps:
+      - action: verify_room_state
+        description: IoT sensörlerle oda durumunu doğrula
+      - action: send_notification
+        tool: send_room_ready_notification
+      - action: log_readiness
+        publish: "telemetry.room.ready"
+
+memory:
+  read:
+    - source: "0g_storage"
+      keys: ["guest_preferences", "past_stays_summary", "special_occasions"]
+    - source: "vector_db"
+      query: "past minibar usage patterns"
+    - source: "postgresql"
+      tables: ["reservations", "rooms", "iot_devices"]
+  write:
+    - destination: "0g_storage"
+      keys: ["room_prep_log", "upsell_offers_sent"]
+
+sla:
+  profile_load_ms: 500
+  iot_command_ms: 2000
+  full_prep_ms: 30000
+
+telemetry:
+  emit_events:
+    - "agent.room_prep.started"
+    - "agent.room_prep.iot_configured"
+    - "agent.room_prep.housekeeping_assigned"
+    - "agent.room_prep.room_ready"

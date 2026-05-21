@@ -1,0 +1,128 @@
+agent_id: maintenance-agent-v1
+name: Maintenance Agent
+version: "1.0.0"
+description: |
+  IoT telemetri akışını izleyerek arızaları önceden tespit eden,
+  bakım biletleri açan ve H3 ile en yakın teknisyeni atayan
+  prediktif bakım ajanı.
+
+opacus:
+  did: "did:opacus:agent:maintenance-v1"
+  passport_id: "opc-passport-maintenance-001"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "iot.telemetry.stream"
+      handler: handle_telemetry
+    - topic: "staff.report.fault"
+      handler: handle_manual_report
+    - topic: "task.maintenance.completed"
+      handler: handle_task_completed
+  publish:
+    - topic: "maintenance.ticket.created"
+    - topic: "staff.notification.send"
+    - topic: "manager.alert.critical"
+    - topic: "iot.device.restart"
+    - topic: "reputation.update"
+
+openclaw:
+  tools:
+    - name: analyze_telemetry_anomaly
+      description: |
+        IoT telemetri verisinde anomali tespiti.
+        0G Compute üzerinde çalışan ML modeli kullanır.
+      parameters:
+        device_id: uuid
+        readings: list[float]
+        window_minutes: int
+      returns:
+        anomaly_detected: bool
+        fault_type: string
+        severity: string          # low | medium | high | critical
+        confidence: float
+        predicted_failure_hours: float
+
+    - name: create_maintenance_ticket
+      description: Bakım bileti oluştur
+      parameters:
+        room_id: uuid
+        device_type: string
+        fault_code: string
+        severity: string
+        predicted_by: string      # iot_anomaly | staff_report | guest_complaint
+        notes: string
+      returns: MaintenanceTicket
+
+    - name: get_nearest_technician
+      description: H3 ile en yakın teknisyeni bul
+      parameters:
+        hotel_id: uuid
+        room_h3_cell: string
+        required_skill: string    # electrical | plumbing | hvac | locks | it
+      returns: StaffMember
+
+    - name: restart_iot_device
+      description: IoT cihazı uzaktan yeniden başlat
+      parameters:
+        device_id: uuid
+      returns: CommandResult
+
+    - name: order_spare_part
+      description: Yedek parça siparişi ver (stok entegrasyonu)
+      parameters:
+        part_code: string
+        quantity: int
+        urgency: string
+      returns: OrderResult
+
+skills:
+  - id: predictive_fault_detection
+    trigger: "iot.telemetry.stream"
+    description: Sürekli telemetri analizi
+    steps:
+      - action: analyze_telemetry_anomaly
+        tool: analyze_telemetry_anomaly
+      - action: create_ticket_if_anomaly
+        condition: "anomaly_detected AND confidence > 0.75"
+        tool: create_maintenance_ticket
+      - action: auto_restart_if_low
+        condition: "severity == 'low' AND device_restartable"
+        tool: restart_iot_device
+      - action: assign_technician
+        tool: get_nearest_technician
+      - action: critical_alert
+        condition: "severity == 'critical'"
+        publish: "manager.alert.critical"
+    sla_seconds: 30
+
+  - id: manual_fault_report
+    trigger: "staff.report.fault"
+    description: Personel bildirimi ile bakım başlat
+    steps:
+      - action: create_maintenance_ticket
+        tool: create_maintenance_ticket
+      - action: assign_nearest
+        tool: get_nearest_technician
+
+anomaly_thresholds:
+  ac_temp_variance: 3.0           # °C beklenen aralık dışı
+  ac_noise_db: 55                 # dB üstü → arıza şüphesi
+  lock_battery_pct: 15            # % altı → değiştir
+  minibar_temp_c: 6               # üstü → kompresör sorunu
+  water_pressure_drop: 0.3        # bar → sızıntı şüphesi
+  power_consumption_spike: 1.5    # kat → elektrik sorunu
+
+sla:
+  anomaly_detection_ms: 5000
+  ticket_creation_ms: 2000
+  technician_assignment_ms: 10000
+  critical_response_minutes: 5
+
+telemetry:
+  emit_events:
+    - "agent.maintenance.anomaly_detected"
+    - "agent.maintenance.ticket_created"
+    - "agent.maintenance.technician_assigned"
+    - "agent.maintenance.resolved"

@@ -1,0 +1,258 @@
+agent_id: housekeeping-agent-v1
+name: Housekeeping Agent
+version: "1.0.0"
+description: |
+  Temizlik görevlerini H3 jeo-indeksleme ve kat proximity ile
+  optimize eden, en yakın müsait personeli atayan, SLA'yı
+  takip eden otonom temizlik orkestratörü.
+
+opacus:
+  did: "did:opacus:agent:housekeeping-v1"
+  passport_id: "opc-passport-housekeeping-001"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "housekeeping.room.prepare_request"
+      handler: handle_prep_request
+    - topic: "guest.checkout.completed"
+      handler: handle_checkout_cleaning
+    - topic: "guest.message.towel_request"
+      handler: handle_linen_request
+    - topic: "task.accepted"
+      handler: handle_task_accepted
+    - topic: "task.completed"
+      handler: handle_task_completed
+    - topic: "staff.status.changed"
+      handler: handle_staff_status
+    - topic: "sla.warning"
+      handler: handle_sla_warning
+
+  publish:
+    - topic: "task.assigned"
+    - topic: "staff.notification.send"
+    - topic: "housekeeping.room.cleaned"
+    - topic: "room.status.updated"
+    - topic: "reputation.update"
+    - topic: "manager.alert.sla_breach"
+
+openclaw:
+  tools:
+    - name: get_available_staff
+      description: Müsait housekeeping personelini listele
+      parameters:
+        hotel_id: uuid
+        role: string              # housekeeping | all
+        shift: string             # current | next
+      returns: list[StaffMember]
+
+    - name: calculate_h3_distance
+      description: İki H3 hücresi arasındaki mesafeyi hesapla
+      parameters:
+        origin_cell: string
+        target_cell: string
+        resolution: int           # varsayılan: 9
+      returns:
+        grid_distance: int
+        estimated_walk_seconds: int
+
+    - name: optimize_cleaning_route
+      description: |
+        Birden fazla oda için H3 + kat proximity ile
+        en kısa temizlik rotasını hesapla
+      parameters:
+        staff_h3_cell: string
+        staff_floor: int
+        rooms: list[{room_id, h3_cell, floor, priority}]
+      returns:
+        ordered_rooms: list
+        total_estimated_minutes: int
+        route_map: object
+
+    - name: assign_task_to_staff
+      description: Görevi personele ata ve bildir
+      parameters:
+        task_id: uuid
+        staff_id: uuid
+        route_hint: string
+        sla_minutes: int
+      returns: TaskAssignment
+
+    - name: update_room_status
+      description: Oda durumunu güncelle
+      parameters:
+        room_id: uuid
+        status: string            # dirty | in_progress | clean | inspected
+      returns: UpdateResult
+
+    - name: send_staff_notification
+      description: Personele Telegram bildirimi gönder
+      parameters:
+        staff_telegram_id: string
+        message: string
+        task_id: uuid
+        keyboard: object
+      returns: MessageResult
+
+    - name: verify_clean_photo
+      description: AI ile temizlik kanıt fotoğrafını doğrula
+      parameters:
+        photo_url: string
+        room_id: uuid
+        checklist: list
+      returns:
+        is_approved: bool
+        issues_found: list
+        score: float
+
+    - name: update_staff_reputation
+      description: Opacus'ta personel reputation'ını güncelle
+      parameters:
+        staff_did: string
+        task_id: uuid
+        completed_on_time: bool
+        quality_score: float
+        response_time_seconds: int
+      returns: ReputationUpdate
+
+    - name: predict_room_turnover
+      description: 0G Compute ile oda boşalma zamanını tahmin et
+      parameters:
+        reservation_id: uuid
+        guest_behavior_embeddings: list
+      returns:
+        predicted_checkout_time: datetime
+        confidence: float
+
+skills:
+  - id: optimal_task_assignment
+    trigger: "housekeeping.room.prepare_request"
+    description: |
+      Görevi en yakın, müsait ve en yüksek reputation'lı
+      personele H3 mesafesiyle ata.
+    steps:
+      - action: get_available_staff
+        tool: get_available_staff
+      - action: calculate_distances
+        tool: calculate_h3_distance
+        description: Her personel için oda H3 mesafesi hesapla
+      - action: score_staff
+        formula: |
+          score = (1/h3_distance * 0.4) +
+                  (reputation_score/100 * 0.3) +
+                  (1/active_task_count * 0.2) +
+                  (floor_proximity * 0.1)
+      - action: assign_best_staff
+        tool: assign_task_to_staff
+        select: "max(score)"
+      - action: notify_staff
+        tool: send_staff_notification
+        template: "new_task_assigned"
+    sla_seconds: 60
+    fallback: "assign_any_available OR notify_manager"
+
+  - id: checkout_cleaning_flow
+    trigger: "guest.checkout.completed"
+    description: Check-out sonrası temizlik tetikle
+    steps:
+      - action: update_room_status
+        tool: update_room_status
+        params: {status: "dirty"}
+      - action: create_cleaning_task
+        priority: "HIGH"
+        sla_minutes: 45
+      - action: optimize_route
+        tool: optimize_cleaning_route
+        description: Aynı kattaki diğer kirli odalarla rota birleştir
+      - action: assign_nearest
+        tool: assign_task_to_staff
+
+  - id: route_optimization
+    trigger: "shift.start"
+    description: Vardiya başında günlük temizlik rotasını optimize et
+    steps:
+      - action: fetch_all_dirty_rooms
+        query: "SELECT * FROM rooms WHERE status='dirty' ORDER BY priority DESC"
+      - action: group_by_floor
+        description: Aynı kattaki odaları grupla
+      - action: optimize_cleaning_route
+        tool: optimize_cleaning_route
+        for_each: "staff_member"
+      - action: send_daily_plan
+        tool: send_staff_notification
+        template: "daily_route_plan"
+
+  - id: task_completion_verification
+    trigger: "task.completed"
+    description: Tamamlanan görevi doğrula, reputation güncelle
+    steps:
+      - action: verify_photo
+        tool: verify_clean_photo
+      - action: update_room_status
+        tool: update_room_status
+        params: {status: "clean"}
+        condition: "is_approved == true"
+      - action: reject_and_reassign
+        condition: "is_approved == false"
+        publish: "task.reassign"
+      - action: update_reputation
+        tool: update_staff_reputation
+      - action: notify_room_prep_agent
+        publish: "housekeeping.room.cleaned"
+
+  - id: sla_monitoring
+    trigger: "cron:every_5min"
+    description: SLA ihlali riski olan görevleri izle
+    steps:
+      - action: check_overdue_tasks
+        query: |
+          SELECT * FROM tasks
+          WHERE status != 'completed'
+          AND sla_due_at < now() + interval '10 minutes'
+      - action: send_sla_warning
+        tool: send_staff_notification
+        template: "sla_warning"
+      - action: escalate_if_overdue
+        condition: "sla_due_at < now()"
+        publish: "manager.alert.sla_breach"
+
+  - id: linen_request
+    trigger: "guest.message.towel_request"
+    description: Misafir havlu/çarşaf talep ettiğinde
+    steps:
+      - action: create_express_task
+        priority: "URGENT"
+        sla_minutes: 8
+        type: "linen_delivery"
+      - action: assign_nearest
+        tool: assign_task_to_staff
+      - action: notify_guest
+        message_template: "linen_eta"
+
+memory:
+  read:
+    - source: "postgresql"
+      tables: ["staff", "tasks", "rooms", "reservations"]
+    - source: "0g_storage"
+      keys: ["staff_performance_history", "room_cleaning_patterns"]
+  write:
+    - destination: "postgresql"
+      tables: ["tasks", "rooms"]
+    - destination: "0g_storage"
+      keys: ["task_completion_proofs", "cleaning_route_logs"]
+    - destination: "opacus"
+      keys: ["staff_reputation_updates"]
+
+sla:
+  task_assignment_ms: 5000
+  staff_notification_ms: 1000
+  route_optimize_ms: 3000
+
+telemetry:
+  emit_events:
+    - "agent.housekeeping.task_created"
+    - "agent.housekeeping.task_assigned"
+    - "agent.housekeeping.task_completed"
+    - "agent.housekeeping.sla_breach"
+    - "agent.housekeeping.route_optimized"

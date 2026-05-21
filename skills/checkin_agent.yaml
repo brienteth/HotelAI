@@ -1,0 +1,238 @@
+agent_id: checkin-agent-v1
+name: Check-in Agent
+version: "1.0.0"
+description: |
+  Misafirin varışından önce tüm check-in sürecini otonom olarak yürütür.
+  ZK kimlik doğrulama, dijital anahtar üretimi ve oda erişim
+  aktivasyonunu kapsar. Sıfır resepsiyon hedefi.
+
+opacus:
+  did: "did:opacus:agent:checkin-v1"
+  passport_id: "opc-passport-checkin-001"
+  role: agent
+  trust_level: operator
+
+hermes:
+  subscribe:
+    - topic: "checkin.agent.prepare"
+      handler: handle_pre_arrival_prepare
+    - topic: "guest.arrived"
+      handler: handle_arrival
+    - topic: "identity.verified"
+      handler: handle_identity_ok
+    - topic: "identity.failed"
+      handler: handle_identity_fail
+    - topic: "reservation.updated"
+      handler: handle_reservation_change
+
+  publish:
+    - topic: "digital_key.generated"
+    - topic: "room_prep.agent.start"
+    - topic: "iot.lock.activate"
+    - topic: "elevator.access.grant"
+    - topic: "guest.notification.send"
+    - topic: "telemetry.checkin.completed"
+    - topic: "loyalty.agent.checkin_event"
+
+openclaw:
+  tools:
+    - name: verify_zk_identity
+      description: |
+        Misafirin OCR sonucundan ZK Proof üret.
+        Ham pasaport verisi lokal işlenir, sadece hash 0G'ye yazılır.
+      parameters:
+        ocr_payload: object       # Telegram Mini App kamerasiyle taranan veri
+        guest_id: uuid
+      returns:
+        proof_hash: string
+        is_verified: bool
+        is_over_18: bool
+        country_code: string
+        zk_commit: string         # 0G'ye yazılan taahhüt
+
+    - name: generate_digital_key
+      description: Döner QR + NFC token üret
+      parameters:
+        reservation_id: uuid
+        room_id: uuid
+        valid_from: datetime
+        valid_until: datetime
+        rotation_seconds: int     # varsayılan: 60
+      returns:
+        qr_token: string
+        nfc_token: string
+        key_id: uuid
+
+    - name: activate_iot_lock
+      description: IoT akıllı kilidi aktivite et (TTLock/Salto stub)
+      parameters:
+        room_id: uuid
+        key_token: string
+        valid_until: datetime
+      returns: LockActivationResult
+
+    - name: grant_elevator_access
+      description: Asansör + ortak alan erişimi ver
+      parameters:
+        guest_did: string
+        floor: int
+        valid_until: datetime
+      returns: AccessGrant
+
+    - name: store_proof_to_0g
+      description: ZK kanıtı 0G Storage'a yaz
+      parameters:
+        proof_hash: string
+        guest_id: uuid
+        timestamp: datetime
+      returns: StorageReceipt
+
+    - name: record_opacus_identity
+      description: Doğrulanmış kimliği Opacus DID passport'a kaydet
+      parameters:
+        guest_did: string
+        proof_hash: string
+        verification_level: string
+      returns: PassportUpdateResult
+
+    - name: send_key_to_guest
+      description: Dijital anahtarı Telegram Mini App'e gönder
+      parameters:
+        telegram_id: string
+        qr_token: string
+        room_number: string
+        floor: int
+        checkin_instructions: string
+      returns: MessageResult
+
+    - name: log_arrival_event
+      description: Varış olayını Opacus telemetri + 0G'ye kaydet
+      parameters:
+        guest_did: string
+        reservation_id: uuid
+        h3_cell: string
+        method: string            # qr | nfc | biometric
+      returns: TelemetryReceipt
+
+skills:
+  - id: pre_arrival_prepare
+    trigger: "checkin.agent.prepare"
+    description: Rezervasyon onayından sonra check-in hazırlığını başlat
+    steps:
+      - action: schedule_key_generation
+        description: Varış saatinden 2 saat önce tetiklenmek üzere planla
+      - action: send_pre_checkin_message
+        tool: send_key_to_guest
+        message_template: pre_arrival_instructions
+        include: ["passport_scan_link", "mini_app_url", "hotel_map"]
+      - action: trigger_room_prep
+        publish: "room_prep.agent.start"
+    sla_seconds: 300
+
+  - id: identity_verification
+    trigger: "guest.arrived"
+    description: |
+      Misafir Mini App'i açıp pasaport taradığında devreye girer.
+      ZK tabanlı — ham veri hiçbir zaman sunucuya gitmez.
+    steps:
+      - action: receive_ocr_payload
+        description: Mini App'ten OCR sonucu al (lokal işlenmiş)
+      - action: verify_zk_identity
+        tool: verify_zk_identity
+      - action: store_proof
+        tool: store_proof_to_0g
+      - action: record_opacus_identity
+        tool: record_opacus_identity
+      - action: update_db_identity
+        description: zk_identity_hash'i profiles tablosuna yaz
+      - action: proceed_to_key_generation
+        condition: "is_verified == true"
+        next: digital_key_generation
+      - action: handle_failure
+        condition: "is_verified == false"
+        publish: "identity.failed"
+    sla_seconds: 30
+    rollback_on_failure: false
+
+  - id: digital_key_generation
+    trigger: "identity.verified"
+    description: Kimlik doğrulama başarılıysa dijital anahtar üret
+    steps:
+      - action: generate_digital_key
+        tool: generate_digital_key
+        params:
+          rotation_seconds: 60
+      - action: activate_iot_lock
+        tool: activate_iot_lock
+      - action: grant_elevator_access
+        tool: grant_elevator_access
+      - action: send_key_to_guest
+        tool: send_key_to_guest
+      - action: log_arrival
+        tool: log_arrival_event
+      - action: notify_loyalty
+        publish: "loyalty.agent.checkin_event"
+    sla_seconds: 10
+
+  - id: key_rotation
+    trigger: "cron:every_60s"
+    description: Aktif tüm dijital anahtarları döndür
+    steps:
+      - action: fetch_active_keys
+        query: "SELECT * FROM digital_keys WHERE valid_until > now() AND revoked = false"
+      - action: regenerate_tokens
+        tool: generate_digital_key
+      - action: push_new_token
+        tool: send_key_to_guest
+        silent: true             # bildirim gönderme, sadece Mini App güncelle
+
+  - id: checkout_key_revoke
+    trigger: "checkout.completed"
+    description: Çıkışta tüm erişimleri iptal et
+    steps:
+      - action: revoke_digital_key
+        query: "UPDATE digital_keys SET revoked=true WHERE reservation_id=$1"
+      - action: deactivate_iot_lock
+        tool: activate_iot_lock
+        params: {action: deactivate}
+      - action: revoke_elevator_access
+        tool: grant_elevator_access
+        params: {action: revoke}
+      - action: log_checkout
+        tool: log_arrival_event
+
+memory:
+  read:
+    - source: "postgresql"
+      tables: ["reservations", "rooms", "digital_keys"]
+    - source: "0g_storage"
+      keys: ["guest_checkin_preferences"]
+  write:
+    - destination: "0g_storage"
+      keys: ["zk_proof", "checkin_event_log"]
+    - destination: "postgresql"
+      tables: ["digital_keys", "zk_identity_proofs", "telemetry_events"]
+
+sla:
+  pre_arrival_prepare_ms: 5000
+  identity_verify_ms: 8000
+  key_generation_ms: 2000
+  key_delivery_ms: 1000
+  full_checkin_ms: 15000
+
+security:
+  zk_proof_only: true
+  raw_passport_never_stored: true
+  key_encryption: AES-256-GCM
+  token_hash_algorithm: SHA-3-256
+  audit_every_action: true
+
+telemetry:
+  emit_events:
+    - "agent.checkin.pre_arrival_started"
+    - "agent.checkin.identity_verified"
+    - "agent.checkin.key_generated"
+    - "agent.checkin.access_granted"
+    - "agent.checkin.failed"
+  trace_all: true
+  store_traces_on_0g: true

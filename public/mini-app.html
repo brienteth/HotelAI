@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OtelAI Mini App</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #eef2ff; min-height: 100vh; }
+    .page { width: 100%; max-width: 540px; margin: 0 auto; padding: 16px; }
+    .panel { background: #fff; border-radius: 24px; overflow: hidden; box-shadow: 0 20px 50px rgba(102, 126, 234, 0.16); }
+    .hero { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 24px; text-align: center; }
+    .hero h1 { font-size: 1.6rem; margin-bottom: 8px; }
+    .hero p { color: rgba(255,255,255,0.9); line-height: 1.5; font-size: 0.95rem; }
+    .tabs { display: flex; gap: 0; padding: 0; background: #f0f0f0; }
+    .tab-button { flex: 1; border: none; background: #f5f5f5; color: #666; cursor: pointer; padding: 14px 8px; font-size: 0.85rem; font-weight: 600; transition: all 200ms ease; border-bottom: 3px solid transparent; }
+    .tab-button:hover { background: #fff; }
+    .tab-button.active { background: #fff; color: #667eea; border-bottom-color: #667eea; }
+    .content-panel { padding: 20px 0; }
+    .tab-content { display: none; padding: 0 16px; }
+    .tab-content.active { display: block; }
+    .card { background: #f8fafc; border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+    .section-title { font-size: 1rem; color: #111827; margin-bottom: 12px; font-weight: 700; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; margin-bottom: 6px; color: #374151; font-weight: 600; font-size: 0.9rem; }
+    .field input, .field select { width: 100%; border: 1px solid #d1d5db; border-radius: 12px; padding: 12px; font-size: 0.95rem; }
+    .field input:focus, .field select:focus { outline: none; border-color: #667eea; box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1); }
+    .button { width: 100%; border: none; border-radius: 12px; padding: 12px; font-size: 0.95rem; cursor: pointer; font-weight: 600; transition: transform 0.2s, box-shadow 0.2s; }
+    .button.primary { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; }
+    .button.primary:active { transform: scale(0.98); }
+    .button.secondary { background: #eef2ff; color: #667eea; }
+    .button.small { width: auto; padding: 10px 14px; font-size: 0.85rem; }
+    .button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+    .message { margin-bottom: 12px; padding: 12px 14px; border-radius: 12px; line-height: 1.4; font-size: 0.9rem; }
+    .message.bot { background: #f0f4ff; color: #1f2937; border-left: 3px solid #667eea; }
+    .message.user { background: #dcfce7; color: #166534; text-align: right; border-left: none; border-right: 3px solid #22c55e; }
+    .chat-container { max-height: 250px; overflow-y: auto; margin-bottom: 12px; background: #fafafa; border-radius: 12px; padding: 12px; }
+    .input-row { display: flex; gap: 8px; margin-bottom: 12px; }
+    .input-row input { flex: 1; border: 1px solid #d1d5db; border-radius: 12px; padding: 12px; font-size: 0.9rem; }
+    .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: rgba(15, 23, 42, 0.95); color: #fff; padding: 12px 18px; border-radius: 12px; z-index: 1000; opacity: 0; transition: opacity 200ms; pointer-events: none; }
+    .toast.visible { opacity: 1; }
+    .status-pill { display: inline-flex; align-items: center; padding: 8px 12px; border-radius: 20px; background: #e0f2fe; color: #0369a1; font-size: 0.85rem; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="panel">
+      <div class="hero">
+        <h1>🏨 OtelAI</h1>
+        <p>Misafir deneyimini dijital hale getir</p>
+      </div>
+      <div class="tabs">
+        <button type="button" class="tab-button active" onclick="switchTab('home')">Ana Sayfa</button>
+        <button type="button" class="tab-button" onclick="switchTab('controls')">🏠 Oda</button>
+        <button type="button" class="tab-button" onclick="switchTab('concierge')">🎯 Concierge</button>
+        <button type="button" class="tab-button" onclick="switchTab('activities')">⭐ Aktiviteler</button>
+        <button type="button" class="tab-button" onclick="switchTab('account')">👤 Hesap</button>
+      </div>
+      <div class="content-panel">
+        <!-- HOME TAB -->
+        <div id="home" class="tab-content active">
+          <div class="card" id="welcomeCard">
+            <div class="section-title">🎉 Hoşgeldiniz</div>
+            <p>Hızlı check-in, dijital anahtar ve tam kontrol için hazırsınız.</p>
+          </div>
+          <div id="onboardingCard" class="card" style="display: none;">
+            <div class="section-title">📝 Konuk Bilgileri</div>
+            <div class="field"><label>Ad Soyad</label><input id="fullName" type="text" placeholder="Ahmet Yılmaz" /></div>
+            <div class="field"><label>E-posta</label><input id="email" type="email" placeholder="ahmet@example.com" /></div>
+            <div class="field"><label>Pasaport / TC Kimlik</label><input id="identityNumber" type="text" placeholder="12345678901" /></div>
+            <div class="field"><label>Rezervasyon Tutarı (₺)</label><input id="paymentAmount" type="number" value="1620" min="0" /></div>
+            <button class="button primary" id="submitBtn" onclick="submitOnboarding()">💳 Ödeme Yap</button>
+          </div>
+          <div id="statusCard" class="card" style="display: none;">
+            <div class="section-title">✅ Rezervasyon Durumu</div>
+            <p><strong>Oda:</strong> <span id="roomLabel">307</span></p>
+            <p><strong>Konaklama:</strong> <span id="stayLabel">19-22 Mayıs</span></p>
+            <p><strong>Durum:</strong> <span id="statusText">Beklemede</span></p>
+            <div style="margin-top: 12px;"><span id="statusBadge" class="status-pill">Check-in bekleniyor</span></div>
+            <button class="button secondary" style="margin-top: 14px;" onclick="requestReception()">📞 Resepsiyona İlet</button>
+          </div>
+        </div>
+
+        <!-- CONTROLS TAB -->
+        <div id="controls" class="tab-content">
+          <div class="section-title">🛂 Oda Kontrolleri</div>
+          <div class="card">
+            <div class="section-title">🌡️ Klima</div>
+            <div class="field">
+              <label>Sıcaklık: <span id="tempDisplay">22°C</span></label>
+              <input id="tempRange" type="range" min="16" max="30" value="22" oninput="setTemperature(this.value)" />
+            </div>
+          </div>
+          <div class="card">
+            <div class="section-title">💡 Işık</div>
+            <button class="button secondary" onclick="toggleLight()">⚡ Aç / Kapat</button>
+          </div>
+          <div class="card">
+            <div class="section-title">🔕 Rahatsız Etme</div>
+            <button class="button secondary" id="dndButton" onclick="toggleDND()">🔇 Kapalı</button>
+          </div>
+          <div class="card">
+            <div class="section-title">🧹 Servis Talebi</div>
+            <button class="button secondary" onclick="requestCleanup()">Temizlik İste</button>
+          </div>
+        </div>
+
+        <!-- CONCIERGE TAB -->
+        <div id="concierge" class="tab-content">
+          <div class="section-title">🎯 Concierge Hizmeti</div>
+          <div class="chat-container" id="chatContainer"></div>
+          <div class="input-row">
+            <input id="conciergeInput" type="text" placeholder="Mesajınızı yazın..." />
+            <button class="button primary small" onclick="sendConciergeMessage()">➤</button>
+          </div>
+          <div class="grid-2">
+            <button class="button secondary small" onclick="quickRequest('spa')">🧖 Spa</button>
+            <button class="button secondary small" onclick="quickRequest('dining')">🍽️ Restoran</button>
+            <button class="button secondary small" onclick="quickRequest('transfer')">🚕 Transfer</button>
+            <button class="button secondary small" onclick="quickRequest('roomservice')">🚀 Oda Servisi</button>
+          </div>
+        </div>
+
+        <!-- ACTIVITIES TAB -->
+        <div id="activities" class="tab-content">
+          <div class="section-title">⭐ Aktiviteler & Hizmetler</div>
+          <div class="card">
+            <div class="section-title">🧖 Masaj Paketi</div>
+            <p style="font-size: 0.9rem; color: #666; margin-bottom: 8px;">60 dk rahatlatıcı masaj · <strong>180₺</strong></p>
+            <button class="button primary small" onclick="reserveActivity('Masaj Paketi')">Rezerv Et</button>
+          </div>
+          <div class="card">
+            <div class="section-title">🐟 Deniz Ürünleri Menüsü</div>
+            <p style="font-size: 0.9rem; color: #666; margin-bottom: 8px;">Deniz kenarında akşam yemeği · <strong>280₺/kişi</strong></p>
+            <button class="button primary small" onclick="reserveActivity('Balık Menüsü')">Rezerv Et</button>
+          </div>
+          <div class="card">
+            <div class="section-title">⛵ Tekne Turu</div>
+            <p style="font-size: 0.9rem; color: #666; margin-bottom: 8px;">Gün batımı turu · <strong>320₺</strong></p>
+            <button class="button primary small" onclick="reserveActivity('Tekne Turu')">Rezerv Et</button>
+          </div>
+        </div>
+
+        <!-- ACCOUNT TAB -->
+        <div id="account" class="tab-content">
+          <div class="section-title">💳 Hesap Bilgileri</div>
+          <div class="card">
+            <div class="section-title">📊 Fatura & Ödeme</div>
+            <p><strong>Toplam Fiyat:</strong> 1.620 ₺</p>
+            <p><strong>Sadakat Puanı:</strong> <span id="loyaltyPoints">3.850</span> ⭐</p>
+            <button class="button secondary small" onclick="showInvoice()">📄 Fatura Göster</button>
+          </div>
+          <div class="card">
+            <div class="section-title">🆔 Kimlik Bilgileri</div>
+            <p id="identitySummary">Henüz doğrulanmadı</p>
+          </div>
+          <div class="card">
+            <div class="section-title">💰 OpacusPay Cüzdanı</div>
+            <p><strong>DID:</strong> <span id="walletDid">-</span></p>
+            <p><strong>Adres:</strong> <span id="walletAddress" style="word-break: break-all; font-size: 0.8rem;">-</span></p>
+            <p><strong>Bakiye:</strong> <span id="walletBalance">0</span> <span id="walletCurrency">USDC</span></p>
+            <button class="button secondary small" onclick="fetchWallet()">🔄 Güncelle</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const guestId = params.get('guestId') || 'guest-' + Date.now();
+    const hotelId = params.get('hotelId') || 'hotel-001';
+    const roomId = params.get('roomId') || 'room-307';
+    const apiUrl = window.location.origin;
+
+    let guestState = {
+      guestId, hotelId, roomId,
+      registered: false, name: '', email: '', identityNumber: '',
+      paymentAmount: 0, paymentDone: false, receptionConfirmed: false,
+      did: '', wallet: '', balance: 0
+    };
+
+    window.switchTab = function(name) {
+      document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+      document.querySelectorAll('.tab-button').forEach(el => el.classList.remove('active'));
+      document.getElementById(name).classList.add('active');
+      event.target.classList.add('active');
+      if (name === 'account') fetchWallet();
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('visible');
+      setTimeout(() => el.classList.remove('visible'), 2500);
+    }
+
+    async function apiPost(path, body) {
+      try {
+        const res = await fetch(`${apiUrl}${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        return await res.json();
+      } catch (e) {
+        console.error('API error:', e);
+        return { ok: false, error: e.message };
+      }
+    }
+
+    async function apiGet(path) {
+      try {
+        const res = await fetch(`${apiUrl}${path}`);
+        return await res.json();
+      } catch (e) {
+        console.error('API error:', e);
+        return { ok: false, error: e.message };
+      }
+    }
+
+    window.submitOnboarding = async function() {
+      const fullName = document.getElementById('fullName').value.trim();
+      const email = document.getElementById('email').value.trim();
+      const identityNumber = document.getElementById('identityNumber').value.trim();
+      const amount = Number(document.getElementById('paymentAmount').value) || 0;
+
+      if (!fullName || !email || !identityNumber || amount <= 0) {
+        showToast('Lütfen tüm alanları doldurun');
+        return;
+      }
+
+      const btn = document.getElementById('submitBtn');
+      btn.disabled = true;
+      btn.innerHTML = '⏳ İşleniyor...';
+
+      const res = await apiPost('/api/guest/onboarding', {
+        guestId, hotelId, roomId, name: fullName, email, identityNumber, amount
+      });
+
+      btn.disabled = false;
+      btn.innerHTML = '💳 Ödeme Yap';
+
+      if (!res.ok) {
+        showToast('Hata: ' + (res.error || 'Ödeme başarısız'));
+        return;
+      }
+
+      guestState = { ...guestState, ...res.state };
+      document.getElementById('onboardingCard').style.display = 'none';
+      document.getElementById('statusCard').style.display = 'block';
+      showToast('✅ Ödeme başarılı! Resepsiyon onayı bekleniyor.');
+      renderHome();
+    };
+
+    window.requestReception = async function() {
+      if (!guestState.paymentDone) {
+        showToast('Önce ödeme yapmalısınız');
+        return;
+      }
+      const res = await apiPost(`/api/guest/${guestId}/reception`, {});
+      if (res.ok) {
+        guestState.receptionConfirmed = true;
+        showToast('✅ Resepsiyon tarafından onaylandı!');
+        renderHome();
+      } else {
+        showToast('Hata: ' + (res.error || 'Başarısız'));
+      }
+    };
+
+    window.sendConciergeMessage = async function() {
+      const input = document.getElementById('conciergeInput');
+      const msg = input.value.trim();
+      if (!msg) return;
+      
+      input.value = '';
+      appendMessage(msg, 'user');
+
+      const res = await apiPost('/api/concierge/chat', { guestId, message: msg });
+      if (res.ok && res.reply) {
+        appendMessage(res.reply, 'bot');
+      } else {
+        appendMessage('Maalesef cevap verilemedi', 'bot');
+      }
+    };
+
+    window.quickRequest = async function(type) {
+      const messages = {
+        spa: 'Spa randevusu almak istiyorum',
+        dining: 'Restoran önerisi arıyorum',
+        transfer: 'Transfer ayarlamak istiyorum',
+        roomservice: 'Oda servisi için sipariş vermek istiyorum'
+      };
+      document.getElementById('conciergeInput').value = messages[type] || '';
+      appendMessage(messages[type], 'user');
+
+      const res = await apiPost('/api/concierge/chat', {
+        guestId, message: messages[type]
+      });
+      if (res.ok && res.reply) {
+        appendMessage(res.reply, 'bot');
+      }
+    };
+
+    window.reserveActivity = async function(name) {
+      showToast('🎉 ' + name + ' rezerve edildi! Detaylar email\'e gönderilecek.');
+    };
+
+    window.setTemperature = function(val) {
+      document.getElementById('tempDisplay').textContent = val + '°C';
+    };
+
+    window.toggleLight = function() {
+      showToast('💡 Işık kontrolü gönderildi');
+    };
+
+    window.toggleDND = function() {
+      const btn = document.getElementById('dndButton');
+      const isDnd = btn.textContent.includes('Kapalı');
+      btn.textContent = isDnd ? '🔔 Açık' : '🔇 Kapalı';
+      showToast(isDnd ? '🔔 Rahatsız Etme Modu Kapalı' : '🔇 Rahatsız Etme Modu Açık');
+    };
+
+    window.requestCleanup = function() {
+      showToast('🧹 Temizlik talebi gönderildi');
+    };
+
+    window.showInvoice = function() {
+      showToast('📄 Fatura indiriliyor...');
+    };
+
+    window.fetchWallet = async function() {
+      const res = await apiGet(`/api/guest/wallet/${guestId}`);
+      if (res.ok && res.wallet) {
+        document.getElementById('walletDid').textContent = res.wallet.did || '-';
+        document.getElementById('walletAddress').textContent = res.wallet.address || '-';
+        document.getElementById('walletBalance').textContent = res.wallet.balance || '0';
+      }
+    };
+
+    function appendMessage(text, sender = 'bot') {
+      const container = document.getElementById('chatContainer');
+      const div = document.createElement('div');
+      div.className = 'message ' + sender;
+      div.textContent = text;
+      container.appendChild(div);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function renderHome() {
+      const onboarding = document.getElementById('onboardingCard');
+      const status = document.getElementById('statusCard');
+      if (guestState.registered && guestState.paymentDone) {
+        onboarding.style.display = 'none';
+        status.style.display = 'block';
+      } else {
+        onboarding.style.display = 'block';
+        status.style.display = 'none';
+      }
+    }
+
+    renderHome();
+  </script>
+</body>
+</html>

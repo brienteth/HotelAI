@@ -1,0 +1,200 @@
+{
+  "12345": {
+    "telegramId": "12345",
+    "chatId": "12345",
+    "language": "tr",
+    "firstName": "Ahmet",
+    "lastName": "Yılmaz",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 100,
+    "loyaltyHistory": [
+      {
+        "date": "2026-05-20T15:50:14.199Z",
+        "points": 100,
+        "reason": "Welcome bonus"
+      }
+    ],
+    "dialogState": "idle",
+    "createdAt": "2026-05-20T15:45:12.285Z",
+    "updatedAt": "2026-05-20T15:50:14.199Z",
+    "email": "ahmet@example.com",
+    "did": "did:op:ea95db4e1bb4cc290ea4"
+  },
+  "999000": {
+    "telegramId": "999000",
+    "chatId": "999000",
+    "language": "tr",
+    "firstName": "TestAgent",
+    "lastName": "Test",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 100,
+    "loyaltyHistory": [
+      {
+        "date": "2026-05-20T15:57:26.597Z",
+        "points": 100,
+        "reason": "Welcome bonus"
+      }
+    ],
+    "dialogState": "idle",
+    "createdAt": "2026-05-20T15:57:26.555Z",
+    "updatedAt": "2026-05-20T15:58:42.295Z",
+    "email": "test@example.com",
+    "did": "did:op:d1dedca9fb61fa7a64a2",
+    "activeBooking": {
+      "bookingId": "BK-1779292719277-q614tf",
+      "hotelId": "hotel-001",
+      "hotelName": "Sapphire Beach Resort",
+      "roomNumber": "202",
+      "checkIn": "2026-06-01",
+      "checkOut": "2026-06-02",
+      "pricePerNight": 350,
+      "totalPrice": 350,
+      "status": "checked_in"
+    },
+    "currentStay": {
+      "digitalKey": "KEY-1779292722295",
+      "keyExpiresAt": "2026-05-20T15:59:42.295Z"
+    }
+  },
+  "111111111": {
+    "telegramId": "111111111",
+    "chatId": "111111111",
+    "language": "tr",
+    "firstName": "Test",
+    "lastName": "",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 0,
+    "loyaltyHistory": [],
+    "dialogState": "awaitingRegistrationName",
+    "createdAt": "2026-05-20T20:23:27.580Z",
+    "updatedAt": "2026-05-20T20:23:27.582Z"
+  },
+  "111222333": {
+    "telegramId": "111222333",
+    "chatId": "111222333",
+    "language": "tr",
+    "firstName": "Test",
+    "lastName": "User",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 0,
+    "loyaltyHistory": [],
+    "dialogState": "idle",
+    "createdAt": "2026-05-19T20:42:33.831Z",
+    "updatedAt": "2026-05-19T20:42:33.831Z"
+  },
+  "123456789": {
+    "telegramId": "123456789",
+    "chatId": "123456789",
+    "language": "tr",
+    "firstName": "John",
+    "lastName": "Doe",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 0,
+    "loyaltyHistory": [],
+    "dialogState": "awaitingRegistrationName",
+    "createdAt": "2026-05-19T19:40:54.263Z",
+    "updatedAt": "2026-05-20T19:34:34.018Z"
+  },
+  "555555555": {
+    "telegramId": "555555555",
+    "chatId": "555555555",
+    "language": "tr",
+    "firstName": "Test",
+    "lastName": "",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 0,
+    "loyaltyHistory": [],
+    "dialogState": "idle",
+    "createdAt": "2026-05-19T22:34:58.022Z",
+    "updatedAt": "2026-05-19T22:34:58.022Z"
+  },
+  "777888999": {
+    "telegramId": "777888999",
+    "chatId": "777888999",
+    "language": "tr",
+    "firstName": "Test",
+    "lastName": "User",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 0,
+    "loyaltyHistory": [],
+    "dialogState": "idle",
+    "createdAt": "2026-05-19T20:46:18.518Z",
+    "updatedAt": "2026-05-19T20:46:18.518Z"
+  },
+  "999888777": {
+    "telegramId": "999888777",
+    "chatId": "999888777",
+    "language": "tr",
+    "firstName": "/help",
+    "lastName": "User",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 100,
+    "loyaltyHistory": [
+      {
+        "date": "2026-05-19T22:35:41.352Z",
+        "points": 100,
+        "reason": "Welcome bonus"
+      }
+    ],
+    "dialogState": "idle",
+    "createdAt": "2026-05-19T20:42:00.625Z",
+    "updatedAt": "2026-05-19T22:35:41.357Z",
+    "email": "/help",
+    "did": "did:op:4ea039994c831b38cff9"
+  },
+  "999999999": {
+    "telegramId": "999999999",
+    "chatId": "999999999",
+    "language": "tr",
+    "firstName": "Yeni",
+    "lastName": "",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 0,
+    "loyaltyHistory": [],
+    "dialogState": "awaitingRegistrationName",
+    "createdAt": "2026-05-20T19:31:05.515Z",
+    "updatedAt": "2026-05-20T19:31:05.522Z"
+  },
+  "1225286698": {
+    "telegramId": "1225286698",
+    "chatId": "1225286698",
+    "language": "tr",
+    "firstName": "Tuncay",
+    "lastName": "",
+    "loyaltyTier": "Bronze",
+    "loyaltyPoints": 100,
+    "loyaltyHistory": [
+      {
+        "date": "2026-05-19T21:14:39.914Z",
+        "points": 100,
+        "reason": "Welcome bonus"
+      }
+    ],
+    "dialogState": "reserve_confirm",
+    "createdAt": "2026-05-19T19:24:04.689Z",
+    "updatedAt": "2026-05-19T23:14:27.075Z",
+    "email": "bl10buer@gmail.com",
+    "did": "did:op:4f43e5146ea22a91b77c",
+    "activeBooking": {
+      "bookingId": "BK-1779230420729-dya7xb",
+      "hotelId": "hotel-001",
+      "hotelName": "Sapphire Beach Resort",
+      "roomNumber": "101",
+      "checkIn": "/help",
+      "checkOut": "Merhabalar",
+      "pricePerNight": 250,
+      "totalPrice": null,
+      "status": "confirmed"
+    },
+    "pendingFlow": {
+      "city": "Didim",
+      "checkIn": "Dr",
+      "checkOut": "Dd",
+      "numberOfGuests": 1,
+      "roomType": "ddd",
+      "filters": [
+        "Dd"
+      ]
+    }
+  }
+}

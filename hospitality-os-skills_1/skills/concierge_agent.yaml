@@ -1,0 +1,231 @@
+agent_id: concierge-agent-v1
+name: Concierge Agent
+version: "1.0.0"
+description: |
+  Misafir mesajlarını anlayan, niyeti sınıflandıran ve
+  doğru alt-ajana veya personele yönlendiren ana orchestrator ajan.
+  Çok dilli, bağlam farkındalıklı, hafıza destekli.
+
+opacus:
+  did: "did:opacus:agent:concierge-v1"
+  passport_id: "opc-passport-concierge-001"
+  role: orchestrator
+  trust_level: operator
+  reputation_weight: 0.90
+
+hermes:
+  subscribe:
+    - topic: "guest.message.received"
+      handler: handle_guest_message
+    - topic: "telegram.command.concierge"
+      handler: handle_concierge_command
+    - topic: "task.completed.notify_guest"
+      handler: handle_task_completion_notify
+    - topic: "agent.escalation.needed"
+      handler: handle_escalation
+
+  publish:
+    - topic: "task.create"
+    - topic: "service.order.create"
+    - topic: "booking.spa.requested"
+    - topic: "transfer.requested"
+    - topic: "guest.notification.send"
+    - topic: "crm.feedback.received"
+    - topic: "manager.escalation"
+
+openclaw:
+  tools:
+    - name: parse_intent
+      description: |
+        Misafir mesajından niyet, varlık ve eylem çıkar.
+        0G Compute üzerinde çalışır.
+      parameters:
+        message: string
+        language: string
+        guest_context: object
+      returns:
+        intent: string           # order_service | book_activity | information | complaint | plan_request | room_control
+        entities: object
+        confidence: float
+        suggested_agent: string
+
+    - name: get_guest_context
+      description: 0G Storage + Vector DB'den misafir hafızasını getir
+      parameters:
+        guest_id: uuid
+        reservation_id: uuid
+      returns:
+        preferences: object
+        past_stays: list
+        current_stay: object
+        behavior_embeddings: list
+
+    - name: create_task
+      description: Housekeeping/Servis/Bakım görevi oluştur
+      parameters:
+        type: string
+        room_id: uuid
+        priority: string
+        description: string
+        sla_minutes: int
+      returns: Task
+
+    - name: find_nearby_poi
+      description: H3 ile yakın ilgi noktaları bul
+      parameters:
+        h3_cell: string
+        radius_k: int
+        category: string        # restaurant | spa | beach | museum | nightlife
+        filters: object
+      returns: list[POI]
+
+    - name: create_service_order
+      description: Oda servisi siparişi oluştur
+      parameters:
+        reservation_id: uuid
+        items: list
+        special_notes: string
+      returns: ServiceOrder
+
+    - name: book_activity
+      description: Aktivite / spa rezervasyonu yap
+      parameters:
+        hotel_id: uuid
+        activity_type: string
+        date: datetime
+        guests: int
+      returns: ActivityBooking
+
+    - name: send_streaming_response
+      description: Telegram'a stream formatında yanıt gönder
+      parameters:
+        telegram_id: string
+        text: string
+        stream: bool
+      returns: MessageResult
+
+    - name: update_guest_memory
+      description: 0G Storage'daki misafir bağlamını güncelle
+      parameters:
+        guest_id: uuid
+        new_context: object
+      returns: StorageReceipt
+
+    - name: escalate_to_manager
+      description: Çözülemeyen sorunu yöneticiye ilet
+      parameters:
+        reservation_id: uuid
+        reason: string
+        context: object
+      returns: EscalationTicket
+
+intent_routing:
+  order_service:
+    keywords: ["getir", "istiyorum", "sipariş", "bring", "order", "want"]
+    route_to: "service.order.create"
+    agent: null
+
+  book_spa:
+    keywords: ["spa", "masaj", "massage", "wellness", "hamam"]
+    route_to: "booking.spa.requested"
+    agent: null
+
+  find_restaurant:
+    keywords: ["yemek", "restoran", "nerede yesem", "restaurant", "food", "hungry"]
+    route_to: null
+    action: find_nearby_poi
+    category: restaurant
+
+  request_transfer:
+    keywords: ["taksi", "transfer", "havalimanı", "airport", "taxi", "araç"]
+    route_to: "transfer.requested"
+    agent: transfer-agent-v1
+
+  plan_day:
+    keywords: ["plan", "bugün ne", "program", "gezi", "tour", "romantic"]
+    route_to: null
+    agent: travel-planner-agent-v1
+
+  room_control:
+    keywords: ["klima", "ışık", "sıcak", "soğuk", "temperature", "light", "ac"]
+    route_to: null
+    agent: iot-agent-v1
+
+  complaint:
+    keywords: ["şikayet", "kötü", "sorun", "problem", "complaint", "broken"]
+    route_to: "manager.escalation"
+    agent: null
+
+  information:
+    keywords: ["wifi", "şifre", "saat", "password", "breakfast", "kahvaltı"]
+    route_to: null
+    action: knowledge_base_lookup
+
+skills:
+  - id: intent_classification
+    description: Her misafir mesajını sınıflandır ve yönlendir
+    model: "0g-compute/llm-v2"
+    system_prompt: |
+      Sen lüks bir otelin AI concierge'isin. Misafirin dilini otomatik algıla
+      ve o dilde yanıt ver. Her mesajı şu kategorilerden birine sınıflandır:
+      order_service, book_activity, find_nearby, room_control,
+      plan_request, complaint, information, checkout_related.
+      Yanıtın kısa, nazik ve eyleme yönelik olsun.
+      Belirsiz isteklerde açıklayıcı soru sor.
+    temperature: 0.4
+    max_tokens: 512
+
+  - id: multilingual_support
+    description: Otomatik dil algılama ve yanıtlama
+    supported_languages: [tr, en, de, ar, ru, fr, zh, es]
+    fallback_language: en
+    action: |
+      Telegram locale'den dil al → yoksa mesaj dilini tespit et →
+      tüm yanıtları aynı dilde ver → 0G'ye dil tercihi kaydet
+
+  - id: contextual_memory
+    description: Her konuşmada misafir bağlamını kullan
+    steps:
+      - action: get_guest_context
+        tool: get_guest_context
+      - action: enrich_prompt
+        description: Bağlamı system prompt'a ekle
+      - action: update_memory
+        tool: update_guest_memory
+        when: "conversation_end OR new_preference_detected"
+
+  - id: proactive_suggestions
+    description: Misafir tercihlerine göre proaktif öneri gönder
+    trigger_conditions:
+      - "check_in + 2h → 'Spa önerimiz var'"
+      - "weather_bad AND beach_planned → 'Indoor aktivite önerisi'"
+      - "anniversary_detected → 'Romantik paket teklifi'"
+    action: send_streaming_response
+
+memory:
+  read:
+    - source: "0g_storage"
+      keys: ["guest_preferences", "past_interactions", "loyalty_tier", "language_pref"]
+    - source: "vector_db"
+      query: "semantic_similarity"
+      top_k: 5
+  write:
+    - destination: "0g_storage"
+      keys: ["conversation_summary", "new_preferences", "complaint_log"]
+    - destination: "postgresql"
+      tables: ["concierge_messages", "agent_runs"]
+
+sla:
+  intent_parse_ms: 500
+  response_generate_ms: 2000
+  task_create_ms: 1000
+  total_response_ms: 3000
+
+telemetry:
+  emit_events:
+    - "agent.concierge.message_received"
+    - "agent.concierge.intent_classified"
+    - "agent.concierge.task_created"
+    - "agent.concierge.escalated"
+  trace_all: true
+  store_traces_on_0g: true
